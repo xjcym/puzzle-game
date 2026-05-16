@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Producer-Consumer Buffer Model (C=17ms, B=2)</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'SF Mono', 'Menlo', 'Consolas', 'Courier New', monospace;
+    background: #1a1a2e; color: #e0e0e0;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100vh; padding: 20px;
+  }
+  h1 { font-size: 1.2em; margin-bottom: 2px; color: #64b5f6; }
+  .subtitle { font-size: 0.76em; color: #888; margin-bottom: 12px; }
+
+  .layout { display: flex; gap: 16px; max-width: 1300px; width: 100%; flex-wrap: wrap; justify-content: center; }
+
+  .panel {
+    background: #16213e; border-radius: 10px; padding: 14px;
+    border: 1px solid #0f3460;
+  }
+  .viz-panel { flex: 1 1 700px; min-width: 580px; }
+  .ctrl-panel { flex: 0 0 310px; display: flex; flex-direction: column; gap: 10px; }
+
+  canvas { display: block; width: 100%; border-radius: 6px; background: #0a0a1a; }
+
+  .slider-row label { display: flex; justify-content: space-between; font-size: 0.8em; color: #aaa; }
+  .slider-row input[type=range] { width: 100%; margin: 3px 0; accent-color: #64b5f6; }
+  .slider-val { color: #64b5f6; font-weight: bold; font-size: 1em; }
+
+  .btn-row { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: #0f3460; color: #ddd; border: 1px solid #1a508b;
+    padding: 6px 10px; border-radius: 5px; cursor: pointer; font-size: 0.8em;
+    font-family: inherit; transition: all 0.15s;
+  }
+  button:hover { background: #1a508b; }
+  button.on { background: #1a6bc0; border-color: #64b5f6; font-weight: bold; }
+
+  .stats { font-size: 0.78em; line-height: 1.6; }
+  .stats .v { color: #64b5f6; font-weight: bold; }
+  .stats .dr { color: #ef5350; }
+  .stats .gr { color: #66bb6a; }
+  .stats .or { color: #ff9800; }
+
+  .info-box {
+    background: #0a0a1a; border-radius: 6px; padding: 10px 12px;
+    font-size: 0.76em; line-height: 1.55;
+  }
+  .info-box .c1 { color: #64b5f6; }
+  .info-box .c2 { color: #ef5350; }
+  .info-box .c3 { color: #66bb6a; }
+  .info-box .c4 { color: #ff9800; }
+
+  #errDiv { display: none; background: #4a0000; color: #ff6b6b; padding: 10px; border-radius: 6px;
+             font-size: 0.78em; margin-top: 8px; white-space: pre-wrap; max-height: 200px; overflow: auto; }
+
+  .legend { font-size: 0.7em; display: flex; gap: 12px; flex-wrap: wrap; color: #aaa; margin-top: 6px; }
+  .legend span { display: flex; align-items: center; gap: 4px; }
+  .legend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<h1>Producer-Consumer Buffer System</h1>
+<p class="subtitle">2 Buffers | Consumer C = 17ms | Buffer freed immediately when consumer takes data</p>
+
+<div class="layout">
+  <div class="panel viz-panel">
+    <canvas id="main" width="900" height="480"></canvas>
+    <div class="legend">
+      <span><span class="sw" style="background:#42a5f5"></span> Buffer 0 (occupied)</span>
+      <span><span class="sw" style="background:#66bb6a"></span> Buffer 1 (occupied)</span>
+      <span><span class="sw" style="background:#ff9800;opacity:0.45"></span> Consumer Busy (17ms)</span>
+      <span><span class="sw" style="background:#ef5350"></span> Data Dropped</span>
+      <span>▽ Produce &nbsp; △ Consume</span>
+    </div>
+  </div>
+
+  <div class="panel ctrl-panel">
+    <div class="slider-row">
+      <label>Producer Interval P <span class="slider-val" id="plab">12 ms</span></label>
+      <input type="range" id="pslider" min="2" max="30" value="12" step="0.5">
+    </div>
+    <div class="btn-row">
+      <button onclick="setP(20)" id="b20">P=20 Safe</button>
+      <button onclick="setP(17)" id="b17">P=17 Edge</button>
+      <button onclick="setP(12)" id="b12" class="on">P=12 Loss</button>
+      <button onclick="setP(8.5)" id="b85">P=8.5 Edge</button>
+      <button onclick="setP(5)" id="b5">P=5 Cont.</button>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="info-box">
+      <b>Mathematical Analysis</b><br>
+      <span class="c3">■ P ≥ C (17ms)</span> — No data loss. During one 17ms consumer cycle at most 1 item arrives → never overflows 2 buffers.<br>
+      <span class="c4">■ C/2 &lt; P &lt; C</span> — Eventual loss. Producer faster than consumer. Backlog accumulates until overflow.<br>
+      <span class="c2">■ P ≤ C/2 (8.5ms)</span> — Continuous loss. ≥2 items/cycle → buffers perpetually full → constant dropping.
+    </div>
+    <canvas id="phase" width="300" height="60"></canvas>
+    <button onclick="togglePause()" id="pbtn">⏸ Pause</button>
+    <button onclick="resetSim()">↺ Reset</button>
+    <div style="font-size:0.7em;color:#888;margin-top:2px">
+      Status: <span id="statusDot" style="color:#66bb6a">●</span>
+      <span id="statusText">running</span> |
+      Frame: <span id="frameCount">0</span> |
+      SimTime: <span id="simTimeDisplay">0</span>ms
+    </div>
+    <div id="errDiv"></div>
+  </div>
+</div>
+
+<script>
+(function() {
+  "use strict";
+
+  // ── Constants ──
+  const C = 17;
+  const B = 2;
+  const SIM_MS = 300;
+  const STEP = 0.5;
+
+  // ── State ──
+  let P = 12;
+  let sim = null;
+  let simTime = 0;
+  let paused = false;
+  let lastReal = null;
+  let animId = null;
+
+  // ── DOM refs ──
+  const canvas = document.getElementById('main');
+  const ctx = canvas.getContext('2d');
+  const phaseCvs = document.getElementById('phase');
+  const pctx = phaseCvs.getContext('2d');
+  const statsEl = document.getElementById('stats');
+  const plabEl = document.getElementById('plab');
+  const pbtnEl = document.getElementById('pbtn');
+  const errEl = document.getElementById('errDiv');
+
+  function showError(msg) {
+    errEl.style.display = 'block';
+    errEl.textContent += msg + '\n';
+    console.error(msg);
+  }
+
+  // ── Simulation ──
+  function runSimulation(Pms, durationMs) {
+    const buf = [null, null];
+    let consBusyUntil = 0;
+
+    const n = Math.floor(durationMs / STEP) + 1;
+    const times = new Array(n);
+    const b0occ = new Array(n);
+    const b1occ = new Array(n);
+    const consBusy = new Array(n);
+    const drops = [];
+    const prodTicks = [];
+    const consTicks = [];
+
+    for (let i = 0; i < n; i++) times[i] = i * STEP;
+
+    // Pre-compute production times
+    const prodTimes = new Set();
+    for (let pt = 0; pt <= durationMs + STEP; pt += Pms) {
+      prodTimes.add(Math.round(pt / STEP) * STEP);
+    }
+
+    let totalProduced = 0, totalConsumed = 0, totalDropped = 0;
+
+    for (let i = 0; i < n; i++) {
+      const t = times[i];
+
+      // 1. Consumer finishes?
+      if (consBusyUntil > 0 && consBusyUntil <= t + 1e-9) {
+        consBusyUntil = 0;
+      }
+
+      // 2. Producer generates?
+      if (prodTimes.has(t)) {
+        totalProduced++;
+        prodTicks.push(t);
+
+        const emptySlots = [];
+        for (let j = 0; j < B; j++) if (buf[j] === null) emptySlots.push(j);
+
+        if (emptySlots.length > 0) {
+          buf[emptySlots[0]] = t;
+        } else {
+          const oldestIdx = (buf[0] < buf[1]) ? 0 : 1;
+          const droppedTs = buf[oldestIdx];
+          buf[oldestIdx] = t;
+          totalDropped++;
+          drops.push({ t: t, dropTs: droppedTs });
+        }
+      }
+
+      // 3. Consumer tries to take
+      if (consBusyUntil === 0) {
+        const fullSlots = [];
+        for (let j = 0; j < B; j++) {
+          if (buf[j] !== null) fullSlots.push({ idx: j, ts: buf[j] });
+        }
+        if (fullSlots.length > 0) {
+          fullSlots.sort(function(a, b) { return a.ts - b.ts; });
+          const taken = fullSlots[0];
+          buf[taken.idx] = null;
+          consBusyUntil = t + C;
+          totalConsumed++;
+          consTicks.push(t);
+        }
+      }
+
+      // Record state
+      b0occ[i] = buf[0] !== null ? 1 : 0;
+      b1occ[i] = buf[1] !== null ? 1 : 0;
+      consBusy[i] = consBusyUntil > t + 1e-9 ? 1 : 0;
+    }
+
+    // Fill remaining frames if any
+    for (let i = 0; i < n; i++) {
+      if (b0occ[i] === undefined) b0occ[i] = 0;
+      if (b1occ[i] === undefined) b1occ[i] = 0;
+      if (consBusy[i] === undefined) consBusy[i] = 0;
+    }
+
+    return {
+      P: Pms,
+      times: times,
+      b0occ: b0occ,
+      b1occ: b1occ,
+      consBusy: consBusy,
+      drops: drops,
+      prodTicks: prodTicks,
+      consTicks: consTicks,
+      totalProduced: totalProduced,
+      totalConsumed: totalConsumed,
+      totalDropped: totalDropped,
+      duration: durationMs,
+      n: n,
+    };
+  }
+
+  // ── Phase diagram ──
+  function drawPhase() {
+    const w = phaseCvs.width, h = phaseCvs.height;
+    pctx.clearRect(0, 0, w, h);
+    const pad = 26, barY = h / 2 + 4, barW = w - 2 * pad;
+    const p2x = function(p) { return pad + (p / 30) * barW; };
+
+    // Zones
+    pctx.fillStyle = 'rgba(102,187,106,0.25)';
+    pctx.fillRect(p2x(17), barY - 12, p2x(30) - p2x(17), 24);
+    pctx.fillStyle = 'rgba(255,152,0,0.2)';
+    pctx.fillRect(p2x(8.5), barY - 12, p2x(17) - p2x(8.5), 24);
+    pctx.fillStyle = 'rgba(239,83,80,0.25)';
+    pctx.fillRect(p2x(0), barY - 12, p2x(8.5) - p2x(0), 24);
+
+    // Main bar
+    pctx.strokeStyle = '#888'; pctx.lineWidth = 2;
+    pctx.beginPath(); pctx.moveTo(pad, barY); pctx.lineTo(pad + barW, barY); pctx.stroke();
+
+    // Ticks
+    [0, 8.5, 17, 30].forEach(function(p) {
+      const x = p2x(p);
+      pctx.strokeStyle = '#aaa'; pctx.lineWidth = 1;
+      pctx.beginPath(); pctx.moveTo(x, barY - 5); pctx.lineTo(x, barY + 5); pctx.stroke();
+      pctx.fillStyle = '#ccc'; pctx.font = '9px monospace'; pctx.textAlign = 'center';
+      pctx.fillText(p + 'ms', x, barY + 16);
+    });
+
+    // P=17 dot
+    pctx.fillStyle = '#66bb6a'; pctx.beginPath();
+    pctx.arc(p2x(17), barY, 5, 0, Math.PI * 2); pctx.fill();
+    pctx.fillStyle = '#111'; pctx.font = 'bold 7px monospace'; pctx.textAlign = 'center';
+    pctx.fillText('C', p2x(17), barY + 3);
+
+    // P=8.5 dot
+    pctx.fillStyle = '#ef5350'; pctx.beginPath();
+    pctx.arc(p2x(8.5), barY, 5, 0, Math.PI * 2); pctx.fill();
+    pctx.fillStyle = '#fff'; pctx.fillText('C/2', p2x(8.5), barY + 3);
+
+    // Current P marker
+    const cx = p2x(P);
+    pctx.fillStyle = '#ab47bc';
+    pctx.beginPath();
+    pctx.moveTo(cx, barY - 13);
+    pctx.lineTo(cx + 7, barY - 5);
+    pctx.lineTo(cx - 7, barY - 5);
+    pctx.closePath();
+    pctx.fill();
+    pctx.fillStyle = '#e0e0e0'; pctx.font = 'bold 9px monospace';
+    pctx.fillText('P=' + P, cx, barY - 17);
+
+    // Zone labels
+    pctx.fillStyle = '#66bb6a'; pctx.font = '7px monospace'; pctx.textAlign = 'center';
+    pctx.fillText('SAFE', p2x(23.5), barY - 15);
+    pctx.fillStyle = '#ff9800';
+    pctx.fillText('EVENTUAL', p2x(12.75), barY - 18);
+    pctx.fillText('LOSS', p2x(12.75), barY - 8);
+    pctx.fillStyle = '#ef5350';
+    pctx.fillText('CONT.', p2x(4.5), barY - 18);
+    pctx.fillText('LOSS', p2x(4.5), barY - 8);
+  }
+
+  // ── Main drawing ──
+  function drawMain(s, curT) {
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const pad = { t: 32, r: 30, b: 52, l: 50 };
+    const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+
+    const rows = {
+      buf0: { y: pad.t, h: ph * 0.18 },
+      buf1: { y: pad.t + ph * 0.22, h: ph * 0.18 },
+      cons: { y: pad.t + ph * 0.43, h: ph * 0.17 },
+      drop: { y: pad.t + ph * 0.63, h: ph * 0.12 },
+      prod: { y: pad.t + ph * 0.77, h: ph * 0.10 },
+      take: { y: pad.t + ph * 0.88, h: ph * 0.10 },
+    };
+
+    const viewW = 130;
+    const tMin = Math.max(0, curT - viewW * 0.85);
+    const tMax = tMin + viewW;
+    const t2x = function(t) { return pad.l + ((t - tMin) / viewW) * pw; };
+
+    // Time grid
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)'; ctx.lineWidth = 0.5;
+    for (let t = Math.ceil(tMin / 10) * 10; t <= tMax; t += 10) {
+      if (t < 0) continue;
+      const x = t2x(t);
+      ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, h - pad.b); ctx.stroke();
+      ctx.fillStyle = '#555'; ctx.font = '9px monospace'; ctx.textAlign = 'center';
+      ctx.fillText(t + 'ms', x, h - pad.b + 13);
+    }
+    ctx.fillStyle = '#777'; ctx.font = '10px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('Time →', pad.l + pw / 2, h - 4);
+
+    // Y-axis labels
+    ctx.fillStyle = '#999'; ctx.font = '10px monospace'; ctx.textAlign = 'right';
+    ctx.fillText('Buf 0', pad.l - 6, rows.buf0.y + rows.buf0.h / 2 + 3);
+    ctx.fillText('Buf 1', pad.l - 6, rows.buf1.y + rows.buf1.h / 2 + 3);
+    ctx.fillText('Cons', pad.l - 6, rows.cons.y + rows.cons.h / 2 + 3);
+    ctx.fillText('Drop', pad.l - 6, rows.drop.y + rows.drop.h / 2 + 3);
+    ctx.fillText('Prod', pad.l - 6, rows.prod.y + rows.prod.h / 2 + 3);
+    ctx.fillText('Take', pad.l - 6, rows.take.y + rows.take.h / 2 + 3);
+
+    // Clip region
+    ctx.save();
+    ctx.beginPath(); ctx.rect(pad.l, pad.t, pw, h - pad.t - pad.b); ctx.clip();
+
+    // Helper: draw occupancy bands
+    function drawBand(occArr, y, hgt, color) {
+      ctx.fillStyle = color;
+      let start = null;
+      for (let i = 0; i < s.n; i++) {
+        const t = s.times[i];
+        if (t < tMin - 2 || t > tMax + 2) continue;
+        if (occArr[i] > 0.5 && start === null) {
+          start = t;
+        } else if (occArr[i] < 0.5 && start !== null) {
+          const x1 = t2x(start);
+          const x2 = t2x(t);
+          if (x2 > x1) ctx.fillRect(x1, y, x2 - x1, hgt);
+          start = null;
+        }
+      }
+      if (start !== null) {
+        const x1 = t2x(start);
+        const x2 = t2x(tMax);
+        if (x2 > x1) ctx.fillRect(x1, y, x2 - x1, hgt);
+      }
+    }
+
+    // Draw buffers and consumer
+    drawBand(s.b0occ, rows.buf0.y, rows.buf0.h, 'rgba(66,165,245,0.4)');
+    drawBand(s.b1occ, rows.buf1.y, rows.buf1.h, 'rgba(102,187,106,0.4)');
+    drawBand(s.consBusy, rows.cons.y, rows.cons.h, 'rgba(255,152,0,0.4)');
+
+    // Row borders
+    ctx.strokeStyle = '#333'; ctx.lineWidth = 1;
+    [rows.buf0, rows.buf1, rows.cons].forEach(function(r) {
+      ctx.strokeRect(pad.l, r.y, pw, r.h);
+    });
+
+    // Row labels inside
+    ctx.font = 'bold 10px monospace'; ctx.textAlign = 'left';
+    ctx.fillStyle = '#42a5f5'; ctx.fillText('Buffer 0', pad.l + 4, rows.buf0.y + rows.buf0.h - 4);
+    ctx.fillStyle = '#66bb6a'; ctx.fillText('Buffer 1', pad.l + 4, rows.buf1.y + rows.buf1.h - 4);
+    ctx.fillStyle = '#ff9800'; ctx.fillText('Consumer (17ms cycle)', pad.l + 4, rows.cons.y + rows.cons.h - 4);
+
+    // Drop markers
+    for (let d = 0; d < s.drops.length; d++) {
+      const dt = s.drops[d].t;
+      if (dt >= tMin && dt <= tMax) {
+        const x = t2x(dt);
+        ctx.strokeStyle = '#ef5350'; ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x, rows.drop.y);
+        ctx.lineTo(x, rows.drop.y + rows.drop.h);
+        ctx.stroke();
+        ctx.fillStyle = '#ef5350'; ctx.font = 'bold 14px monospace'; ctx.textAlign = 'center';
+        ctx.fillText('✗', x, rows.drop.y + rows.drop.h / 2 + 5);
+      }
+    }
+
+    // Produce triangles
+    for (let p = 0; p < s.prodTicks.length; p++) {
+      const pt = s.prodTicks[p];
+      if (pt >= tMin && pt <= tMax) {
+        const x = t2x(pt);
+        ctx.fillStyle = pt <= curT ? '#42a5f5' : '#333';
+        ctx.beginPath();
+        ctx.moveTo(x, rows.prod.y + 2);
+        ctx.lineTo(x + 4, rows.prod.y + rows.prod.h - 2);
+        ctx.lineTo(x - 4, rows.prod.y + rows.prod.h - 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Consume triangles (inverted)
+    for (let c = 0; c < s.consTicks.length; c++) {
+      const ct = s.consTicks[c];
+      if (ct >= tMin && ct <= tMax) {
+        const x = t2x(ct);
+        ctx.fillStyle = ct <= curT ? '#ff9800' : '#333';
+        ctx.beginPath();
+        ctx.moveTo(x, rows.take.y + rows.take.h - 2);
+        ctx.lineTo(x + 4, rows.take.y + 2);
+        ctx.lineTo(x - 4, rows.take.y + 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+
+    // "Now" cursor line
+    if (curT >= tMin && curT <= tMax) {
+      const nx = t2x(curT);
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(nx, pad.t); ctx.lineTo(nx, h - pad.b);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#fff'; ctx.font = '9px monospace'; ctx.textAlign = 'center';
+      ctx.fillText('t=' + Math.round(curT), nx, pad.t - 6);
+    }
+  }
+
+  // ── Stats ──
+  function updateStats(s, curT) {
+    let d = 0, p = 0, c = 0;
+    for (let i = 0; i < s.drops.length; i++) { if (s.drops[i].t <= curT) d++; }
+    for (let i = 0; i < s.prodTicks.length; i++) { if (s.prodTicks[i] <= curT) p++; }
+    for (let i = 0; i < s.consTicks.length; i++) { if (s.consTicks[i] <= curT) c++; }
+    const rate = p > 0 ? (d / p * 100) : 0;
+    const itemsPerCycle = Math.ceil(C / P);
+
+    let regime, rcol;
+    if (P >= C) { regime = 'SAFE — No Data Loss'; rcol = '#66bb6a'; }
+    else if (P <= C / 2) { regime = 'CONTINUOUS LOSS — Buffers Always Full'; rcol = '#ef5350'; }
+    else { regime = 'EVENTUAL LOSS — Backlog Accumulates'; rcol = '#ff9800'; }
+
+    let explanation = '';
+    if (P >= C) {
+      explanation = 'Consumer keeps up with producer → zero loss.';
+    } else if (P <= C / 2) {
+      explanation = '≥2 items per consumer cycle → buffers stay full → constant dropping.';
+    } else {
+      explanation = 'Producer faster than consumer → backlog grows by ' + (itemsPerCycle - 1) + '/cycle → eventual overflow.';
+    }
+
+    statsEl.innerHTML =
+      'Producer P: <span class="v">' + P + ' ms</span> &nbsp; ' +
+      'Consumer C: <span class="v">' + C + ' ms</span> &nbsp; ' +
+      'Buffers: <span class="v">' + B + '</span><br>' +
+      '──────────────────────────────<br>' +
+      'Produced: <span class="v">' + p + '</span> &nbsp; ' +
+      'Consumed: <span class="v">' + c + '</span> &nbsp; ' +
+      'Dropped: <span class="dr">' + d + '</span> &nbsp; ' +
+      'Rate: <span class="dr">' + rate.toFixed(1) + '%</span><br>' +
+      'Regime: <span style="color:' + rcol + ';font-weight:bold">' + regime + '</span><br>' +
+      '⌈C/P⌉ = ⌈' + C + '/' + P + '⌉ = <span class="v">' + itemsPerCycle + '</span> items per 17ms cycle<br>' +
+      '<span style="color:#888;font-size:0.75em">' + explanation + '</span>';
+  }
+
+  // ── Animation loop ──
+  function animate(ts) {
+    if (!lastReal) lastReal = ts;
+    const dt = Math.min(ts - lastReal, 100);
+    lastReal = ts;
+
+    if (!paused && sim) {
+      simTime += dt * 0.4;
+      if (simTime > sim.duration) {
+        sim = runSimulation(P, SIM_MS);
+        simTime = 0;
+      }
+      drawMain(sim, simTime);
+      updateStats(sim, simTime);
+      drawPhase();
+    }
+
+    animId = requestAnimationFrame(animate);
+  }
+
+  // ── Controls ──
+  window.setP = function(v) {
+    P = v;
+    plabEl.textContent = P + ' ms';
+    document.getElementById('pslider').value = P;
+    document.querySelectorAll('.btn-row button').forEach(function(b) { b.classList.remove('on'); });
+    var id = 'b' + (P === 8.5 ? '85' : P);
+    var btn = document.getElementById(id);
+    if (btn) btn.classList.add('on');
+    resetSim();
+  };
+
+  window.togglePause = function() {
+    paused = !paused;
+    pbtnEl.textContent = paused ? '▶ Play' : '⏸ Pause';
+  };
+
+  window.resetSim = function() {
+    sim = runSimulation(P, SIM_MS);
+    simTime = 0;
+    if (sim) {
+      drawMain(sim, 0);
+      updateStats(sim, 0);
+      drawPhase();
+    }
+  };
+
+  // ── Slider ──
+  document.getElementById('pslider').addEventListener('input', function(e) {
+    P = parseFloat(e.target.value);
+    plabEl.textContent = P + ' ms';
+    document.querySelectorAll('.btn-row button').forEach(function(b) { b.classList.remove('on'); });
+    resetSim();
+  });
+
+  // ── Init ──
+  try {
+    sim = runSimulation(P, SIM_MS);
+    if (!sim || !sim.times || sim.times.length === 0) {
+      throw new Error('Simulation returned empty result');
+    }
+    console.log('Simulation OK: n=' + sim.n + ' produced=' + sim.totalProduced +
+                ' consumed=' + sim.totalConsumed + ' dropped=' + sim.totalDropped);
+    drawMain(sim, 0);
+    updateStats(sim, 0);
+    drawPhase();
+    console.log('Initial draw complete. Starting animation loop...');
+    animId = requestAnimationFrame(animate);
+    console.log('Animation loop started. animId=' + animId);
+  } catch (e) {
+    showError('INIT ERROR: ' + e.message + '\nStack: ' + e.stack);
+  }
+
+})();
+</script>
+</body>
+</html>

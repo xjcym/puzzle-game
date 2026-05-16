@@ -1,0 +1,1207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>滑动拼图游戏</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'SF Mono', 'Menlo', 'Consolas', 'Courier New', monospace;
+    background: #1a1a2e; color: #e0e0e0;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100vh; padding: 16px;
+    user-select: none; -webkit-user-select: none;
+  }
+
+  h1 { font-size: 1.2em; color: #64b5f6; margin-bottom: 10px; letter-spacing: 2px; }
+
+  .controls {
+    display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    margin-bottom: 6px;
+    background: #16213e; padding: 8px 14px; border-radius: 10px;
+    border: 1px solid #0f3460;
+  }
+  .controls label { font-size: 0.8em; color: #aaa; }
+  .controls input[type=file] { display: none; }
+  .controls input[type=number] {
+    width: 48px; background: #0a0a1a; color: #64b5f6; border: 1px solid #1a508b;
+    padding: 4px 6px; border-radius: 4px; font-family: inherit; font-size: 0.85em;
+    text-align: center;
+  }
+  .btn {
+    background: #0f3460; color: #ddd; border: 1px solid #1a508b;
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 0.82em;
+    font-family: inherit; transition: all 0.15s; white-space: nowrap;
+  }
+  .btn:hover { background: #1a508b; }
+  .btn.accent { background: #1a6bc0; border-color: #64b5f6; font-weight: bold; }
+
+      .diff-btn.on { background: #1a6bc0; border-color: #64b5f6; color: #fff; }
+  .presets {
+    display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .presets span.label { font-size: 0.78em; color: #888; }
+  .preset-thumb {
+    width: 44px; height: 44px; border-radius: 6px; cursor: pointer;
+    border: 2px solid #0f3460; object-fit: cover; transition: all 0.15s;
+  }
+  .preset-thumb:hover { border-color: #64b5f6; transform: scale(1.1); }
+  .preset-thumb.active { border-color: #64b5f6; box-shadow: 0 0 10px rgba(100,181,246,0.5); }
+
+  .game-area {
+    position: relative;
+    display: flex; flex-direction: column; align-items: center;
+  }
+
+  .hud {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    width: 100%; max-width: 560px; margin-bottom: 6px;
+  }
+
+  .timer {
+    font-size: 1.4em; font-weight: bold; color: #64b5f6;
+    background: #16213e; padding: 6px 14px; border-radius: 8px;
+    border: 1px solid #0f3460;
+  }
+  .timer .label { font-size: 0.5em; color: #888; display: block; }
+
+  .ref-thumb {
+    border: 2px solid #0f3460; border-radius: 8px;
+    cursor: pointer; transition: transform 0.2s, border-color 0.2s;
+    width: 80px; height: 80px; object-fit: cover;
+  }
+  .ref-thumb:hover { transform: scale(2.2); border-color: #64b5f6; z-index: 10; }
+
+  .puzzle-container {
+    position: relative;
+    border: 3px solid #0f3460; border-radius: 10px;
+    overflow: hidden;
+    background: #0a0a1a;
+    box-shadow: 0 0 30px rgba(100, 181, 246, 0.1);
+  }
+
+  .puzzle-grid {
+    display: grid;
+    gap: 2px;
+  }
+
+  .tile {
+    background-repeat: no-repeat;
+    cursor: pointer;
+    transition: transform 0.06s ease;
+    border-radius: 3px;
+  }
+  .tile:hover { transform: scale(0.95); }
+  .tile.empty {
+    background: rgba(255,255,255,0.03) !important;
+    cursor: default;
+  }
+  .tile.empty:hover { transform: none; }
+  .tile.correct {
+    box-shadow: inset 0 0 0 2px rgba(102, 187, 106, 0.6);
+  }
+
+  .win-overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.75); z-index: 100;
+    justify-content: center; align-items: center;
+    flex-direction: column; gap: 16px;
+  }
+  .win-overlay.show { display: flex; }
+  .win-overlay .msg {
+    font-size: 2em; color: #66bb6a; font-weight: bold;
+    text-shadow: 0 0 20px rgba(102,187,106,0.5);
+  }
+  .win-overlay .time {
+    font-size: 1.2em; color: #e0e0e0;
+  }
+
+  .hint {
+    font-size: 0.72em; color: #555; margin-top: 8px;
+    text-align: center; line-height: 1.6;
+  }
+  .hint kbd {
+    background: #16213e; border: 1px solid #0f3460;
+    padding: 1px 6px; border-radius: 3px; font-family: inherit;
+    color: #aaa;
+  }
+</style>
+</head>
+<body>
+
+<h1>🧩 滑动拼图</h1>
+
+<div class="controls">
+  <button class="btn" onclick="document.getElementById('fileInput').click()">📁 上传图片</button>
+  <input type="file" id="fileInput" accept="image/*">
+
+  <span style="font-size:0.8em;color:#aaa;margin:0 2px">难度:</span>
+  <button class="btn diff-btn" id="diffEasy" onclick="setDifficulty(0)">⭐ 简单</button>
+  <button class="btn diff-btn on" id="diffMedium" onclick="setDifficulty(1)">⭐⭐ 中等</button>
+  <button class="btn diff-btn" id="diffHard" onclick="setDifficulty(2)">⭐⭐⭐ 困难</button>
+
+  <button class="btn accent" onclick="newGame()">🔄 新游戏</button>
+  <button class="btn" onclick="restorePuzzle()">🏠 复原</button>
+</div>
+
+<div class="presets" id="presetBar">
+  <span class="label">预设图:</span>
+</div>
+
+<div class="game-area">
+  <div class="hud">
+    <div class="timer">
+      <span class="label">⏱ 用时</span>
+      <span id="timerDisplay">00:00</span>
+    </div>
+    <img id="refThumb" class="ref-thumb" src="" alt="参考图" title="悬停放大">
+  </div>
+
+  <div class="puzzle-container" id="puzzleContainer">
+    <div class="puzzle-grid" id="puzzleGrid"></div>
+  </div>
+</div>
+
+<div class="hint">
+  <kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> 移动图块 &nbsp;|&nbsp;
+  点击图块也可移动 &nbsp;|&nbsp;
+  悬停右上角缩略图可放大参考
+</div>
+
+<div class="win-overlay" id="winOverlay">
+  <div class="msg">🎉 拼图完成!</div>
+  <div class="time" id="winTime"></div>
+  <div class="time" id="winOptimal" style="font-size:0.9em;color:#ffc107;margin-top:-8px"></div>
+  <button class="btn accent" onclick="newGame()">🔄 再来一局</button>
+</div>
+
+<script>
+// ═════════════════════════════════════════════════════════
+// State
+// ═════════════════════════════════════════════════════════
+let gridN = 4;
+let difficulty = 1;       // 0=easy(3x3), 1=medium(4x4), 2=hard(5x5)
+let tiles = [];
+let emptyRow, emptyCol;
+let imageSrc = null;
+let timerSec = 0;
+let timerInterval = null;
+let gameActive = false;
+let moveCount = 0;
+let currentPreset = 0;
+let userImageSrc = null;
+let optimalMoves = null;   // number (optimal) | null (not computed) | -1 (computing)
+let solveCancel = false;   // set to true to abort running solver
+
+// ═════════════════════════════════════════════════════════
+// Preset image generation
+// ═════════════════════════════════════════════════════════
+function makePresetCanvas(drawFn) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 512;
+  drawFn(c.getContext('2d'));
+  return c.toDataURL('image/png');
+}
+
+// Twelve Chinese Zodiac — hand-drawn cartoon animal faces
+function drawZodiacFace(ctx, idx) {
+  var W = 512, H = 512, cx = W / 2, cy = H / 2;
+
+  // ── helpers ──
+  function bg(c1, c2) {
+    var g = ctx.createRadialGradient(cx - 30, cy - 40, 30, cx, cy, W * 0.7);
+    g.addColorStop(0, c2); g.addColorStop(1, c1);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+  function circle(x, y, r) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); }
+  function oval(x, y, rx, ry) { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); }
+  function tri(x1, y1, x2, y2, x3, y3) { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.closePath(); }
+
+  // Decorative dots
+  for (var i = 0; i < 50; i++) {
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.03 + Math.random() * 0.08) + ')';
+    ctx.beginPath();
+    ctx.arc(Math.random() * W, Math.random() * H, 1 + Math.random() * 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  switch (idx) {
+
+  // ── 1. 鼠 Rat ──
+  case 0:
+    bg('#5d6d7e', '#aeb6bf');
+    // ears
+    ctx.fillStyle = '#7f8c8d'; circle(cx - 80, cy - 70, 55); ctx.fill();
+    circle(cx + 80, cy - 70, 55); ctx.fill();
+    ctx.fillStyle = '#fadbd8'; circle(cx - 80, cy - 70, 35); ctx.fill();
+    circle(cx + 80, cy - 70, 35); ctx.fill();
+    // head
+    ctx.fillStyle = '#95a5a6'; circle(cx, cy, 120); ctx.fill();
+    // snout
+    ctx.fillStyle = '#d5dbdb'; oval(cx, cy + 30, 70, 50); ctx.fill();
+    // eyes
+    ctx.fillStyle = '#fff'; oval(cx - 40, cy - 30, 22, 26); ctx.fill();
+    oval(cx + 40, cy - 30, 22, 26); ctx.fill();
+    ctx.fillStyle = '#1a1a1a'; circle(cx - 36, cy - 28, 10); ctx.fill();
+    circle(cx + 44, cy - 28, 10); ctx.fill();
+    ctx.fillStyle = '#fff'; circle(cx - 39, cy - 31, 4); ctx.fill();
+    circle(cx + 41, cy - 31, 4); ctx.fill();
+    // nose
+    ctx.fillStyle = '#e74c3c'; circle(cx, cy + 25, 10); ctx.fill();
+    // whiskers
+    ctx.strokeStyle = '#bdc3c7'; ctx.lineWidth = 2;
+    [[-1,1],[1,1],[-1,1.3],[1,1.3]].forEach(function(w) {
+      ctx.beginPath(); ctx.moveTo(cx + w[0] * 50, cy + 10); ctx.lineTo(cx + w[0] * 140, cy + w[1] * 30); ctx.stroke();
+    });
+    // teeth
+    ctx.fillStyle = '#fff'; ctx.fillRect(cx - 8, cy + 38, 16, 14);
+    break;
+
+  // ── 2. 牛 Ox ──
+  case 1:
+    bg('#6d4c41', '#bcaaa4');
+    // horns
+    ctx.fillStyle = '#efebe9'; tri(cx - 50, cy - 100, cx - 90, cy - 170, cx - 15, cy - 110); ctx.fill();
+    tri(cx + 50, cy - 100, cx + 90, cy - 170, cx + 15, cy - 110); ctx.fill();
+    // ears
+    ctx.fillStyle = '#8d6e63'; oval(cx - 100, cy - 40, 30, 45); ctx.fill();
+    oval(cx + 100, cy - 40, 30, 45); ctx.fill();
+    // head
+    ctx.fillStyle = '#a1887f'; oval(cx, cy + 10, 110, 100); ctx.fill();
+    // snout
+    ctx.fillStyle = '#d7ccc8'; oval(cx, cy + 40, 65, 45); ctx.fill();
+    // eyes
+    ctx.fillStyle = '#fff'; oval(cx - 40, cy - 10, 20, 22); ctx.fill();
+    oval(cx + 40, cy - 10, 20, 22); ctx.fill();
+    ctx.fillStyle = '#2e1a0e'; circle(cx - 38, cy - 8, 10); ctx.fill();
+    circle(cx + 42, cy - 8, 10); ctx.fill();
+    // nostrils
+    ctx.fillStyle = '#5d4037'; oval(cx - 18, cy + 38, 10, 7); ctx.fill();
+    oval(cx + 18, cy + 38, 10, 7); ctx.fill();
+    // nose ring
+    ctx.strokeStyle = '#ffb300'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(cx, cy + 55, 16, Math.PI, 0); ctx.stroke();
+    break;
+
+  // ── 3. 虎 Tiger ──
+  case 2:
+    bg('#e65100', '#ffcc80');
+    // ears
+    ctx.fillStyle = '#f57c00'; tri(cx - 70, cy - 70, cx - 110, cy - 140, cx - 35, cy - 90); ctx.fill();
+    tri(cx + 70, cy - 70, cx + 110, cy - 140, cx + 35, cy - 90); ctx.fill();
+    ctx.fillStyle = '#fff'; tri(cx - 64, cy - 80, cx - 88, cy - 120, cx - 48, cy - 92); ctx.fill();
+    tri(cx + 64, cy - 80, cx + 88, cy - 120, cx + 48, cy - 92); ctx.fill();
+    // head
+    ctx.fillStyle = '#ff9800'; circle(cx, cy + 10, 115); ctx.fill();
+    // white cheeks
+    ctx.fillStyle = '#fff3e0'; oval(cx - 55, cy + 20, 40, 35); ctx.fill();
+    oval(cx + 55, cy + 20, 40, 35); ctx.fill();
+    // stripes
+    ctx.strokeStyle = '#bf360c'; ctx.lineWidth = 5;
+    for (var s = -2; s <= 2; s++) {
+      ctx.beginPath(); ctx.moveTo(cx + s * 18 - 25, cy - 100); ctx.lineTo(cx + s * 15 - 5, cy - 30); ctx.stroke();
+    }
+    // eyes
+    ctx.fillStyle = '#fff'; oval(cx - 38, cy - 15, 22, 24); ctx.fill();
+    oval(cx + 38, cy - 15, 22, 24); ctx.fill();
+    ctx.fillStyle = '#ffb300'; circle(cx - 36, cy - 13, 12); ctx.fill();
+    circle(cx + 40, cy - 13, 12); ctx.fill();
+    ctx.fillStyle = '#000'; circle(cx - 38, cy - 13, 5); ctx.fill();
+    circle(cx + 38, cy - 13, 5); ctx.fill();
+    // nose
+    ctx.fillStyle = '#e91e63'; tri(cx - 10, cy + 20, cx + 10, cy + 20, cx, cy + 28); ctx.fill();
+    // muzzle
+    ctx.strokeStyle = '#bf360c'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(cx, cy + 28); ctx.lineTo(cx, cy + 55); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx - 14, cy + 55, 14, 0, Math.PI); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + 14, cy + 55, 14, 0, Math.PI); ctx.stroke();
+    break;
+
+  // ── 4. 兔 Rabbit ──
+  case 3:
+    bg('#fce4ec', '#f8bbd0');
+    // long ears
+    ctx.fillStyle = '#f8bbd0'; oval(cx - 45, cy - 160, 28, 90); ctx.fill();
+    oval(cx + 45, cy - 160, 28, 90); ctx.fill();
+    ctx.fillStyle = '#fce4ec'; oval(cx - 45, cy - 160, 15, 72); ctx.fill();
+    oval(cx + 45, cy - 160, 15, 72); ctx.fill();
+    // head
+    ctx.fillStyle = '#fce4ec'; oval(cx, cy - 10, 100, 90); ctx.fill();
+    // cheeks
+    ctx.fillStyle = '#f48fb1'; circle(cx - 50, cy - 5, 28); ctx.fill();
+    circle(cx + 50, cy - 5, 28); ctx.fill();
+    // eyes
+    ctx.fillStyle = '#fff'; circle(cx - 30, cy - 25, 20); ctx.fill();
+    circle(cx + 30, cy - 25, 20); ctx.fill();
+    ctx.fillStyle = '#e91e63'; circle(cx - 30, cy - 23, 10); ctx.fill();
+    circle(cx + 30, cy - 23, 10); ctx.fill();
+    ctx.fillStyle = '#fff'; circle(cx - 33, cy - 26, 4); ctx.fill();
+    circle(cx + 27, cy - 26, 4); ctx.fill();
+    // nose
+    ctx.fillStyle = '#e91e63'; tri(cx - 8, cy + 8, cx + 8, cy + 8, cx, cy + 15); ctx.fill();
+    // mouth
+    ctx.strokeStyle = '#880e4f'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx, cy + 15); ctx.lineTo(cx, cy + 32); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, cy + 32); ctx.lineTo(cx - 15, cy + 42); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, cy + 32); ctx.lineTo(cx + 15, cy + 42); ctx.stroke();
+    break;
+
+  // ── 5. 龙 Dragon ──
+  case 4:
+    bg('#b71c1c', '#ffcdd2');
+    // horns
+    ctx.fillStyle = '#ffb300'; tri(cx - 35, cy - 80, cx - 60, cy - 180, cx - 10, cy - 95); ctx.fill();
+    tri(cx + 35, cy - 80, cx + 60, cy - 180, cx + 10, cy - 95); ctx.fill();
+    // head
+    ctx.fillStyle = '#f44336'; oval(cx, cy, 105, 85); ctx.fill();
+    // snout
+    ctx.fillStyle = '#ffcdd2'; oval(cx, cy + 35, 55, 40); ctx.fill();
+    // eyebrows (fierce)
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx - 60, cy - 35); ctx.lineTo(cx - 15, cy - 15); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + 60, cy - 35); ctx.lineTo(cx + 15, cy - 15); ctx.stroke();
+    // eyes
+    ctx.fillStyle = '#ffeb3b'; oval(cx - 35, cy - 5, 18, 20); ctx.fill();
+    oval(cx + 35, cy - 5, 18, 20); ctx.fill();
+    ctx.fillStyle = '#000'; oval(cx - 35, cy - 3, 8, 14); ctx.fill();
+    oval(cx + 35, cy - 3, 8, 14); ctx.fill();
+    // nostrils
+    ctx.fillStyle = '#c62828'; circle(cx - 16, cy + 30, 8); ctx.fill();
+    circle(cx + 16, cy + 30, 8); ctx.fill();
+    // fire breath
+    ctx.fillStyle = '#ff6f00';
+    tri(cx - 20, cy + 60, cx - 50, cy + 110, cx - 5, cy + 90); ctx.fill();
+    tri(cx + 20, cy + 60, cx + 50, cy + 110, cx + 5, cy + 90); ctx.fill();
+    ctx.fillStyle = '#ffab00';
+    tri(cx, cy + 55, cx - 20, cy + 95, cx + 20, cy + 95); ctx.fill();
+    // scales
+    for (var sc = 0; sc < 8; sc++) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy - 50 + sc * 16, 12, Math.PI, 2 * Math.PI); ctx.stroke();
+    }
+    break;
+
+  // ── 6. 蛇 Snake ──
+  case 5:
+    bg('#1b5e20', '#4caf50');
+    // body curve
+    ctx.strokeStyle = '#66bb6a'; ctx.lineWidth = 70; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(80, 280); ctx.quadraticCurveTo(200, 130, cx, 180);
+    ctx.quadraticCurveTo(360, 230, cx, cy); ctx.stroke();
+    ctx.strokeStyle = '#81c784'; ctx.lineWidth = 50;
+    ctx.beginPath(); ctx.moveTo(80, 280); ctx.quadraticCurveTo(200, 130, cx, 180);
+    ctx.quadraticCurveTo(360, 230, cx, cy); ctx.stroke();
+    // scales pattern
+    ctx.strokeStyle = 'rgba(0,100,0,0.2)'; ctx.lineWidth = 2;
+    for (var sc2 = 0; sc2 < 12; sc2++) {
+      ctx.beginPath(); ctx.arc(cx - 40 + sc2 * 16, cy - 20 + sc2 * 5, 14, 0, Math.PI); ctx.stroke();
+    }
+    // head
+    ctx.fillStyle = '#a5d6a7'; oval(cx, cy - 20, 55, 40); ctx.fill();
+    // eyes
+    ctx.fillStyle = '#ffeb3b'; oval(cx - 22, cy - 30, 12, 14); ctx.fill();
+    oval(cx + 22, cy - 30, 12, 14); ctx.fill();
+    ctx.fillStyle = '#000'; oval(cx - 22, cy - 30, 4, 12); ctx.fill();
+    oval(cx + 22, cy - 30, 4, 12); ctx.fill();
+    // forked tongue
+    ctx.strokeStyle = '#e53935'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx, cy + 18); ctx.lineTo(cx, cy + 70);
+    ctx.lineTo(cx - 16, cy + 95); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, cy + 70); ctx.lineTo(cx + 16, cy + 95); ctx.stroke();
+    break;
+
+  // ── 7. 马 Horse ──
+  case 6:
+    bg('#4e342e', '#bcaaa4');
+    // ears
+    ctx.fillStyle = '#8d6e63'; tri(cx - 35, cy - 90, cx - 55, cy - 170, cx - 10, cy - 100); ctx.fill();
+    tri(cx + 35, cy - 90, cx + 55, cy - 170, cx + 10, cy - 100); ctx.fill();
+    ctx.fillStyle = '#d7ccc8'; tri(cx - 32, cy - 96, cx - 46, cy - 148, cx - 18, cy - 102); ctx.fill();
+    tri(cx + 32, cy - 96, cx + 46, cy - 148, cx + 18, cy - 102); ctx.fill();
+    // head (long face)
+    ctx.fillStyle = '#a1887f'; oval(cx, cy + 15, 85, 115); ctx.fill();
+    // mane
+    ctx.strokeStyle = '#4e342e'; ctx.lineWidth = 18; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx, cy - 100); ctx.lineTo(cx - 20, cy - 60);
+    ctx.lineTo(cx + 5, cy - 20); ctx.lineTo(cx - 25, cy + 20); ctx.stroke();
+    // eyes
+    ctx.fillStyle = '#fff'; oval(cx - 30, cy - 30, 18, 20); ctx.fill();
+    oval(cx + 30, cy - 30, 18, 20); ctx.fill();
+    ctx.fillStyle = '#3e2723'; circle(cx - 28, cy - 28, 10); ctx.fill();
+    circle(cx + 32, cy - 28, 10); ctx.fill();
+    // nostrils
+    ctx.fillStyle = '#5d4037'; oval(cx - 16, cy + 55, 12, 8); ctx.fill();
+    oval(cx + 16, cy + 55, 12, 8); ctx.fill();
+    // muzzle
+    ctx.fillStyle = '#d7ccc8'; oval(cx, cy + 80, 40, 30); ctx.fill();
+    // smile
+    ctx.strokeStyle = '#5d4037'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(cx - 10, cy + 85, 15, 0.2, Math.PI - 0.2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + 10, cy + 85, 15, 0.2, Math.PI - 0.2); ctx.stroke();
+    break;
+
+  // ── 8. 羊 Goat ──
+  case 7:
+    bg('#e8eaf6', '#c5cae9');
+    // curved horns
+    ctx.strokeStyle = '#bcaaa4'; ctx.lineWidth = 18; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(cx - 50, cy - 30, 75, -Math.PI * 1.2, -Math.PI * 0.15); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + 50, cy - 30, 75, -Math.PI * 0.85, Math.PI * 0.2); ctx.stroke();
+    // ears (floppy)
+    ctx.fillStyle = '#9fa8da'; oval(cx - 95, cy + 10, 20, 40); ctx.fill();
+    oval(cx + 95, cy + 10, 20, 40); ctx.fill();
+    // fluffy head
+    ctx.fillStyle = '#e8eaf6'; circle(cx, cy, 100); ctx.fill();
+    // fluffy texture
+    for (var f = 0; f < 30; f++) {
+      var ang = Math.random() * Math.PI * 2, dist = 70 + Math.random() * 35;
+      ctx.fillStyle = '#fff';
+      circle(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist, 10 + Math.random() * 15); ctx.fill();
+    }
+    ctx.fillStyle = '#e8eaf6'; circle(cx, cy, 85); ctx.fill();
+    // eyes
+    ctx.fillStyle = '#fff'; circle(cx - 30, cy - 15, 18); ctx.fill();
+    circle(cx + 30, cy - 15, 18); ctx.fill();
+    ctx.fillStyle = '#283593'; circle(cx - 30, cy - 13, 9); ctx.fill();
+    circle(cx + 30, cy - 13, 9); ctx.fill();
+    // nose
+    ctx.fillStyle = '#f48fb1'; tri(cx - 10, cy + 18, cx + 10, cy + 18, cx, cy + 26); ctx.fill();
+    // mouth
+    ctx.strokeStyle = '#7986cb'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx, cy + 26); ctx.lineTo(cx - 14, cy + 44); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, cy + 26); ctx.lineTo(cx + 14, cy + 44); ctx.stroke();
+    break;
+
+  // ── 9. 猴 Monkey ──
+  case 8:
+    bg('#e65100', '#ffcc80');
+    // outer ears
+    ctx.fillStyle = '#bf360c'; circle(cx - 105, cy - 15, 38); ctx.fill();
+    circle(cx + 105, cy - 15, 38); ctx.fill();
+    ctx.fillStyle = '#ffcc80'; circle(cx - 105, cy - 15, 24); ctx.fill();
+    circle(cx + 105, cy - 15, 24); ctx.fill();
+    // head
+    ctx.fillStyle = '#8d6e63'; circle(cx, cy - 15, 100); ctx.fill();
+    // face mask (heart-shaped)
+    ctx.fillStyle = '#ffcc80';
+    ctx.beginPath(); ctx.moveTo(cx, cy + 55);
+    ctx.quadraticCurveTo(cx - 80, cy + 20, cx - 40, cy - 30);
+    ctx.quadraticCurveTo(cx - 10, cy - 70, cx, cy - 70);
+    ctx.quadraticCurveTo(cx + 10, cy - 70, cx + 40, cy - 30);
+    ctx.quadraticCurveTo(cx + 80, cy + 20, cx, cy + 55);
+    ctx.fill();
+    // eyes
+    ctx.fillStyle = '#fff'; oval(cx - 28, cy - 20, 20, 22); ctx.fill();
+    oval(cx + 28, cy - 20, 20, 22); ctx.fill();
+    ctx.fillStyle = '#4e342e'; circle(cx - 28, cy - 18, 9); ctx.fill();
+    circle(cx + 28, cy - 18, 9); ctx.fill();
+    // mischievous eyebrow raise
+    ctx.strokeStyle = '#4e342e'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx - 42, cy - 42); ctx.lineTo(cx - 15, cy - 35); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + 42, cy - 42); ctx.lineTo(cx + 15, cy - 35); ctx.stroke();
+    // nose
+    ctx.fillStyle = '#6d4c41'; circle(cx, cy + 5, 10); ctx.fill();
+    // mouth
+    ctx.strokeStyle = '#6d4c41'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(cx, cy + 25, 20, 0.3, Math.PI - 0.3); ctx.stroke();
+    break;
+
+  // ── 10. 鸡 Rooster ──
+  case 9:
+    bg('#bf360c', '#ffab91');
+    // comb (red crest on top)
+    ctx.fillStyle = '#d32f2f';
+    circle(cx - 15, cy - 110, 30); circle(cx + 20, cy - 125, 30);
+    circle(cx + 55, cy - 115, 28); circle(cx + 85, cy - 95, 25);
+    for (var cr = -10; cr <= 90; cr += 20) {
+      circle(cx + cr, cy - 120 + Math.abs(cr - 40) * 0.2, 20 + Math.random() * 15);
+    }
+    // Actually, draw a proper comb shape
+    ctx.fillStyle = '#d32f2f';
+    ctx.beginPath();
+    ctx.moveTo(cx - 40, cy - 80);
+    ctx.quadraticCurveTo(cx - 10, cy - 150, cx + 30, cy - 130);
+    ctx.quadraticCurveTo(cx + 80, cy - 140, cx + 100, cy - 95);
+    ctx.quadraticCurveTo(cx + 50, cy - 80, cx + 20, cy - 85);
+    ctx.quadraticCurveTo(cx - 20, cy - 70, cx - 40, cy - 80);
+    ctx.fill();
+    // head
+    ctx.fillStyle = '#f44336'; circle(cx - 5, cy - 30, 70); ctx.fill();
+    // beak
+    ctx.fillStyle = '#ffb300'; tri(cx + 50, cy - 25, cx + 110, cy - 35, cx + 55, cy - 5); ctx.fill();
+    // eye
+    ctx.fillStyle = '#fff'; circle(cx + 15, cy - 45, 16); ctx.fill();
+    ctx.fillStyle = '#000'; circle(cx + 18, cy - 45, 7); ctx.fill();
+    // wattle
+    ctx.fillStyle = '#d32f2f'; oval(cx + 25, cy + 10, 16, 22); ctx.fill();
+    // neck feathers
+    for (var nf = 0; nf < 5; nf++) {
+      ctx.fillStyle = ['#ff9800','#f44336','#ffc107','#d32f2f','#ff5722'][nf];
+      oval(cx - 30 + nf * 15, cy + 50, 14, 30); ctx.fill();
+    }
+    break;
+
+  // ── 11. 狗 Dog ──
+  case 10:
+    bg('#37474f', '#90a4ae');
+    // floppy ears
+    ctx.fillStyle = '#795548'; oval(cx - 100, cy + 20, 30, 55); ctx.fill();
+    oval(cx + 100, cy + 20, 30, 55); ctx.fill();
+    // head
+    ctx.fillStyle = '#8d6e63'; oval(cx, cy - 10, 105, 95); ctx.fill();
+    // lighter muzzle area
+    ctx.fillStyle = '#bcaaa4'; oval(cx, cy + 15, 65, 55); ctx.fill();
+    // eyes
+    ctx.fillStyle = '#fff'; oval(cx - 35, cy - 25, 20, 22); ctx.fill();
+    oval(cx + 35, cy - 25, 20, 22); ctx.fill();
+    ctx.fillStyle = '#3e2723'; circle(cx - 33, cy - 23, 11); ctx.fill();
+    circle(cx + 37, cy - 23, 11); ctx.fill();
+    ctx.fillStyle = '#fff'; circle(cx - 36, cy - 26, 4); ctx.fill();
+    circle(cx + 34, cy - 26, 4); ctx.fill();
+    // eyebrows
+    ctx.strokeStyle = '#5d4037'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx - 50, cy - 45); ctx.lineTo(cx - 20, cy - 38); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + 50, cy - 45); ctx.lineTo(cx + 20, cy - 38); ctx.stroke();
+    // nose
+    ctx.fillStyle = '#1a1a1a'; oval(cx, cy + 8, 16, 11); ctx.fill();
+    ctx.fillStyle = '#fff'; circle(cx - 3, cy + 5, 4); ctx.fill();
+    // tongue
+    ctx.fillStyle = '#e57373'; oval(cx, cy + 50, 16, 22); ctx.fill();
+    ctx.strokeStyle = '#c62828'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(cx, cy + 38); ctx.lineTo(cx, cy + 63); ctx.stroke();
+    // mouth
+    ctx.strokeStyle = '#5d4037'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx - 18, cy + 30); ctx.quadraticCurveTo(cx, cy + 38, cx + 18, cy + 30); ctx.stroke();
+    break;
+
+  // ── 12. 猪 Pig ──
+  case 11:
+    bg('#f8bbd0', '#fce4ec');
+    // ears
+    ctx.fillStyle = '#f48fb1'; tri(cx - 60, cy - 80, cx - 100, cy - 160, cx - 20, cy - 95); ctx.fill();
+    tri(cx + 60, cy - 80, cx + 100, cy - 160, cx + 20, cy - 95); ctx.fill();
+    // head
+    ctx.fillStyle = '#f8bbd0'; circle(cx, cy, 115); ctx.fill();
+    // cheeks
+    ctx.fillStyle = '#e91e63'; circle(cx - 45, cy - 5, 20); ctx.fill();
+    circle(cx + 45, cy - 5, 20); ctx.fill();
+    // eyes
+    ctx.fillStyle = '#fff'; oval(cx - 30, cy - 25, 16, 18); ctx.fill();
+    oval(cx + 30, cy - 25, 16, 18); ctx.fill();
+    ctx.fillStyle = '#000'; circle(cx - 28, cy - 23, 7); ctx.fill();
+    circle(cx + 32, cy - 23, 7); ctx.fill();
+    // snout
+    ctx.fillStyle = '#e91e63'; oval(cx, cy + 20, 48, 33); ctx.fill();
+    // nostrils
+    ctx.fillStyle = '#880e4f'; oval(cx - 14, cy + 16, 9, 11); ctx.fill();
+    oval(cx + 14, cy + 16, 9, 11); ctx.fill();
+    // smile
+    ctx.strokeStyle = '#880e4f'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(cx, cy + 40, 20, 0.2, Math.PI - 0.2); ctx.stroke();
+    // cheeks blush
+    ctx.fillStyle = 'rgba(233,30,99,0.2)'; circle(cx - 50, cy + 5, 18); ctx.fill();
+    circle(cx + 50, cy + 5, 18); ctx.fill();
+    break;
+  }
+
+  // ── Common: Chinese character label at bottom ──
+  var names = ['鼠','牛','虎','兔','龙','蛇','马','羊','猴','鸡','狗','猪'];
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.font = 'bold 48px "Heiti SC", "STHeiti", "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+  ctx.fillText(names[idx], cx, H - 20);
+
+  // Circular frame accent
+  ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(cx, cy, 150, 0, Math.PI * 2); ctx.stroke();
+}
+
+const PRESETS = [];
+for (var zi = 0; zi < 12; zi++) {
+  (function(idx) {
+    var names = ['鼠','牛','虎','兔','龙','蛇','马','羊','猴','鸡','狗','猪'];
+    PRESETS.push({
+      name: names[idx],
+      data: makePresetCanvas(function(ctx) { drawZodiacFace(ctx, idx); })
+    });
+  })(zi);
+}
+
+// Build preset thumbnails
+(function buildPresetBar() {
+  var bar = document.getElementById('presetBar');
+  PRESETS.forEach(function(p, idx) {
+    var img = document.createElement('img');
+    img.src = p.data;
+    img.className = 'preset-thumb';
+    img.title = p.name;
+    img.onclick = function() { selectPreset(idx); };
+    bar.appendChild(img);
+  });
+})();
+
+function selectPreset(idx) {
+  currentPreset = idx;
+  userImageSrc = null;
+  imageSrc = PRESETS[idx].data;
+  document.getElementById('refThumb').src = imageSrc;
+  // Update active state
+  var thumbs = document.querySelectorAll('.preset-thumb');
+  thumbs.forEach(function(t, i) { t.classList.toggle('active', i === idx); });
+  newGame();
+}
+
+// ═════════════════════════════════════════════════════════
+// Puzzle logic
+// ═════════════════════════════════════════════════════════
+function initTiles() {
+  tiles = [];
+  for (let r = 0; r < gridN; r++) {
+    tiles[r] = [];
+    for (let c = 0; c < gridN; c++) {
+      if (r === gridN - 1 && c === gridN - 1) {
+        tiles[r][c] = -1;
+        emptyRow = r;
+        emptyCol = c;
+      } else {
+        tiles[r][c] = r * gridN + c;
+      }
+    }
+  }
+}
+
+function shuffleTiles(moves) {
+  var dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+  var lastDr = 0, lastDc = 0;
+  for (let i = 0; i < moves; i++) {
+    var valid = [];
+    for (var d = 0; d < dirs.length; d++) {
+      var dr = dirs[d][0], dc = dirs[d][1];
+      if (dr === -lastDr && dc === -lastDc && valid.length > 0) continue;
+      var nr = emptyRow + dr, nc = emptyCol + dc;
+      if (nr >= 0 && nr < gridN && nc >= 0 && nc < gridN) {
+        valid.push([dr, dc, nr, nc]);
+      }
+    }
+    var pick = valid[Math.floor(Math.random() * valid.length)];
+    var dr = pick[0], dc = pick[1], nr = pick[2], nc = pick[3];
+    tiles[emptyRow][emptyCol] = tiles[nr][nc];
+    tiles[nr][nc] = -1;
+    emptyRow = nr; emptyCol = nc;
+    lastDr = dr; lastDc = dc;
+  }
+}
+
+// Mathematical solvability check using inversion counting.
+// Standard sliding puzzle criterion:
+//   Odd  grid width → solvable iff inversions is even.
+//   Even grid width → solvable iff (inversions + empty_row_from_bottom) is odd.
+function isSolvable() {
+  // Flatten tiles row-by-row, skipping empty (-1)
+  var flat = [];
+  var emptyFromBottom = 0;
+  for (var r = 0; r < gridN; r++) {
+    for (var c = 0; c < gridN; c++) {
+      if (tiles[r][c] === -1) {
+        emptyFromBottom = gridN - r; // 1-based from bottom
+      } else {
+        flat.push(tiles[r][c]);
+      }
+    }
+  }
+  // Count inversions
+  var inv = 0;
+  for (var i = 0; i < flat.length; i++) {
+    for (var j = i + 1; j < flat.length; j++) {
+      if (flat[i] > flat[j]) inv++;
+    }
+  }
+  var solvable;
+  if (gridN % 2 === 1) {
+    solvable = (inv % 2 === 0);
+  } else {
+    solvable = ((inv + emptyFromBottom) % 2 === 1);
+  }
+  console.log('Solvability check: inversions=' + inv +
+              ' emptyFromBottom=' + emptyFromBottom +
+              ' gridN=' + gridN + ' → ' + (solvable ? 'SOLVABLE' : 'UNSOLVABLE'));
+  return solvable;
+}
+
+function isSolved() {
+  for (let r = 0; r < gridN; r++) {
+    for (let c = 0; c < gridN; c++) {
+      if (r === gridN - 1 && c === gridN - 1) {
+        if (tiles[r][c] !== -1) return false;
+      } else {
+        if (tiles[r][c] !== r * gridN + c) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function moveTile(r, c) {
+  if (!gameActive) return;
+  var dr = Math.abs(r - emptyRow);
+  var dc = Math.abs(c - emptyCol);
+  if ((dr === 1 && dc === 0) || (dr === 0 && dc === 1)) {
+    tiles[emptyRow][emptyCol] = tiles[r][c];
+    tiles[r][c] = -1;
+    emptyRow = r; emptyCol = c;
+    moveCount++;
+    renderGrid();
+    if (isSolved()) win();
+  }
+}
+
+function moveDirection(dr, dc) {
+  // dr,dc = offset FROM empty TO the tile to move
+  var tr = emptyRow + dr, tc = emptyCol + dc;
+  if (tr >= 0 && tr < gridN && tc >= 0 && tc < gridN && tiles[tr][tc] !== -1) {
+    moveTile(tr, tc);
+  }
+}
+
+// ═════════════════════════════════════════════════════════
+// Rendering
+// ═════════════════════════════════════════════════════════
+function renderGrid() {
+  var grid = document.getElementById('puzzleGrid');
+  var container = document.getElementById('puzzleContainer');
+  var maxSize = Math.min(window.innerWidth - 40, 560);
+
+  grid.style.gridTemplateColumns = 'repeat(' + gridN + ', 1fr)';
+  grid.style.gridTemplateRows = 'repeat(' + gridN + ', 1fr)';
+
+  var gap = 2;
+  var totalGap = (gridN - 1) * gap;
+  var borderPad = 6;
+  var tilePx = Math.floor((maxSize - totalGap - borderPad) / gridN);
+
+  grid.innerHTML = '';
+
+  for (let r = 0; r < gridN; r++) {
+    for (let c = 0; c < gridN; c++) {
+      var tileIdx = tiles[r][c];
+      var div = document.createElement('div');
+      div.className = 'tile';
+      div.style.width = tilePx + 'px';
+      div.style.height = tilePx + 'px';
+
+      if (tileIdx === -1) {
+        div.classList.add('empty');
+      } else {
+        var correctRow = Math.floor(tileIdx / gridN);
+        var correctCol = tileIdx % gridN;
+
+        // background-position % formula: offset = tileW * (1 - N) * X/100
+        // We need offset = -col * tileW, so X = col * 100 / (N - 1)
+        var bgPctX = gridN > 1 ? (correctCol * 100) / (gridN - 1) : 0;
+        var bgPctY = gridN > 1 ? (correctRow * 100) / (gridN - 1) : 0;
+        var bgSize = gridN * 100;
+
+        div.style.backgroundImage = 'url(' + imageSrc + ')';
+        div.style.backgroundSize = bgSize + '% ' + bgSize + '%';
+        div.style.backgroundPosition = bgPctX + '% ' + bgPctY + '%';
+
+        if (tileIdx === r * gridN + c && gameActive) {
+          div.classList.add('correct');
+        }
+
+        // closure for click handler
+        (function(tr, tc) {
+          div.addEventListener('click', function() { moveTile(tr, tc); });
+        })(r, c);
+      }
+
+      grid.appendChild(div);
+    }
+  }
+
+  var gridWidth = gridN * tilePx + totalGap + borderPad;
+  container.style.width = gridWidth + 'px';
+}
+
+// ═════════════════════════════════════════════════════════
+// Timer
+// ═════════════════════════════════════════════════════════
+function startTimer() {
+  stopTimer();
+  timerSec = 0;
+  updateTimerDisplay();
+  timerInterval = setInterval(function() {
+    timerSec++;
+    updateTimerDisplay();
+  }, 1000);
+}
+
+function stopTimer() {
+  if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+}
+
+function updateTimerDisplay() {
+  var m = Math.floor(timerSec / 60);
+  var s = timerSec % 60;
+  document.getElementById('timerDisplay').textContent =
+    String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
+
+// ═════════════════════════════════════════════════════════
+// Game flow
+// ═════════════════════════════════════════════════════════
+function setDifficulty(level) {
+  difficulty = level;
+  // Map difficulty to grid size
+  var sizes = [3, 4, 5];
+  gridN = sizes[level];
+
+  // Update button active states
+  var btns = document.querySelectorAll('.diff-btn');
+  btns.forEach(function(b, i) { b.classList.toggle('on', i === level); });
+
+  newGame();
+}
+
+function newGame() {
+  stopTimer();
+
+  // Use preset if no user image
+  if (userImageSrc) {
+    imageSrc = userImageSrc;
+  } else {
+    imageSrc = PRESETS[currentPreset].data;
+  }
+
+  document.getElementById('refThumb').src = imageSrc;
+
+  // Update preset active state
+  if (!userImageSrc) {
+    var thumbs = document.querySelectorAll('.preset-thumb');
+    thumbs.forEach(function(t, i) { t.classList.toggle('active', i === currentPreset); });
+  }
+
+  initTiles();
+  var shuffleMoves = gridN * gridN * 40;
+  shuffleTiles(shuffleMoves);
+
+  // Verify solvability (belt-and-suspenders: re-shuffle if unsolvable)
+  if (!isSolvable()) {
+    console.warn('Puzzle state unsolvable after shuffle — re-shuffling...');
+    initTiles();
+    shuffleTiles(shuffleMoves + gridN * gridN * 10);
+    if (!isSolvable()) {
+      // Emergency: regenerate from scratch
+      initTiles();
+      shuffleTiles(gridN * gridN * 100);
+    }
+  }
+
+  moveCount = 0;
+  gameActive = true;
+  optimalMoves = null;
+  renderGrid();
+  startTimer();
+
+  document.getElementById('winOverlay').classList.remove('show');
+
+  // Kick off optimal solver in background
+  startOptimalSolver();
+}
+
+function win() {
+  gameActive = false;
+  stopTimer();
+  solveCancel = true; // stop background solver
+  var m = Math.floor(timerSec / 60);
+  var s = timerSec % 60;
+  var timeStr = String(m).padStart(2, '0') + '分' + String(s).padStart(2, '0') + '秒';
+  document.getElementById('winTime').textContent =
+    '用时 ' + timeStr + '  ·  移动 ' + moveCount + ' 步';
+
+  // Show optimal moves comparison
+  var optEl = document.getElementById('winOptimal');
+  if (optimalMoves !== null && optimalMoves >= 0) {
+    if (gridN <= 4) {
+      optEl.textContent = '最优解: ' + optimalMoves + ' 步  |  你用了: ' + moveCount + ' 步  (' +
+        (moveCount === optimalMoves ? '完美!' :
+         moveCount <= optimalMoves * 1.5 ? '非常接近' :
+         moveCount <= optimalMoves * 3 ? '不错' : '还有提升空间') + ')';
+    } else {
+      // 5×5+: lower bound only
+      optEl.textContent = '最少步数下限: ' + optimalMoves + ' 步  |  你用了: ' + moveCount + ' 步';
+    }
+  } else if (optimalMoves === -1) {
+    optEl.textContent = '最优解: 计算中...';
+  } else {
+    optEl.textContent = '';
+  }
+
+  document.getElementById('winOverlay').classList.add('show');
+}
+
+function restorePuzzle() {
+  if (!gameActive && moveCount === 0) return; // already at solved state
+
+  solveCancel = true;
+  stopTimer();
+  gameActive = false;
+
+  // Flash effect: briefly show shuffled, then snap to solved
+  var grid = document.getElementById('puzzleGrid');
+  grid.style.transition = 'opacity 0.15s';
+  grid.style.opacity = '0';
+
+  setTimeout(function() {
+    // Set all tiles to solved positions
+    tiles = [];
+    for (var r = 0; r < gridN; r++) {
+      tiles[r] = [];
+      for (var c = 0; c < gridN; c++) {
+        if (r === gridN - 1 && c === gridN - 1) {
+          tiles[r][c] = -1;
+          emptyRow = r;
+          emptyCol = c;
+        } else {
+          tiles[r][c] = r * gridN + c;
+        }
+      }
+    }
+    renderGrid();
+    grid.style.opacity = '1';
+
+    // Brief "复原" indication
+    var timer = document.getElementById('timerDisplay');
+    var orig = timer.textContent;
+    timer.textContent = '已复原';
+    timer.style.color = '#66bb6a';
+    setTimeout(function() {
+      timer.textContent = orig;
+      timer.style.color = '#64b5f6';
+    }, 1200);
+  }, 150);
+}
+
+// ═════════════════════════════════════════════════════════
+// Optimal solver (A* with Manhattan heuristic, chunked)
+// ═════════════════════════════════════════════════════════
+function startOptimalSolver() {
+  // Cancel any running solver
+  solveCancel = true;
+  optimalMoves = -1; // computing
+
+  var N = gridN;
+
+  // Only attempt optimal for 3×3 and 4×4; larger grids use lower bound
+  if (N > 4) {
+    optimalMoves = computeLowerBound();
+    return;
+  }
+
+  // Snapshot current shuffled state
+  var startFlat = new Array(N * N);
+  var startEmpty = 0;
+  for (var r = 0; r < N; r++) {
+    for (var c = 0; c < N; c++) {
+      var idx = r * N + c;
+      if (tiles[r][c] === -1) {
+        startFlat[idx] = N * N - 1;
+        startEmpty = idx;
+      } else {
+        startFlat[idx] = tiles[r][c];
+      }
+    }
+  }
+
+  // Goal state: [0, 1, 2, ..., N*N-2, N*N-1]
+  var goalFlat = new Array(N * N);
+  for (var i = 0; i < N * N - 1; i++) goalFlat[i] = i;
+  goalFlat[N * N - 1] = N * N - 1;
+
+  // Manhattan distance heuristic
+  function manhattan(flat) {
+    var d = 0;
+    for (var i = 0; i < flat.length; i++) {
+      var tile = flat[i];
+      if (tile === N * N - 1) continue;
+      var cr = Math.floor(i / N), cc = i % N;
+      var tr = Math.floor(tile / N), tc = tile % N;
+      d += Math.abs(cr - tr) + Math.abs(cc - tc);
+    }
+    return d;
+  }
+
+  // Simple binary heap
+  function Heap() {
+    this.a = [];
+    this.size = function() { return this.a.length; };
+    this.push = function(node) {
+      this.a.push(node);
+      var i = this.a.length - 1;
+      while (i > 0) {
+        var p = (i - 1) >> 1;
+        if (this.a[p].f <= this.a[i].f) break;
+        var tmp = this.a[p]; this.a[p] = this.a[i]; this.a[i] = tmp;
+        i = p;
+      }
+    };
+    this.pop = function() {
+      if (this.a.length === 0) return null;
+      var top = this.a[0];
+      var last = this.a.pop();
+      if (this.a.length > 0) {
+        this.a[0] = last;
+        var i = 0;
+        while (true) {
+          var l = 2 * i + 1, r = 2 * i + 2, smallest = i;
+          if (l < this.a.length && this.a[l].f < this.a[smallest].f) smallest = l;
+          if (r < this.a.length && this.a[r].f < this.a[smallest].f) smallest = r;
+          if (smallest === i) break;
+          var tmp = this.a[i]; this.a[i] = this.a[smallest]; this.a[smallest] = tmp;
+          i = smallest;
+        }
+      }
+      return top;
+    };
+  }
+
+  var heap = new Heap();
+  var startH = manhattan(startFlat);
+  heap.push({ flat: startFlat, empty: startEmpty, g: 0, h: startH, f: startH });
+
+  var visited = {};
+  visited[startFlat.join(',')] = 0;
+
+  var nodes = 0;
+  var maxNodes = N === 3 ? 500000 : 2000000;
+  var batchSize = N === 3 ? 50000 : 8000;
+  var dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+
+  solveCancel = false;
+
+  function step() {
+    if (solveCancel) return;
+
+    var batch = 0;
+    while (batch < batchSize && heap.size() > 0 && nodes < maxNodes && !solveCancel) {
+      batch++;
+      nodes++;
+      var node = heap.pop();
+
+      if (node.h === 0) {
+        // Found optimal solution
+        optimalMoves = node.g;
+        return;
+      }
+
+      var er = Math.floor(node.empty / N);
+      var ec = node.empty % N;
+
+      for (var d = 0; d < 4; d++) {
+        var nr = er + dirs[d][0], nc = ec + dirs[d][1];
+        if (nr < 0 || nr >= N || nc < 0 || nc >= N) continue;
+
+        var newIdx = nr * N + nc;
+        var newFlat = node.flat.slice();
+        newFlat[node.empty] = newFlat[newIdx];
+        newFlat[newIdx] = N * N - 1;
+
+        var key = newFlat.join(',');
+        var newG = node.g + 1;
+        var oldG = visited[key];
+        if (oldG !== undefined && oldG <= newG) continue;
+
+        visited[key] = newG;
+        var newH = manhattan(newFlat);
+        heap.push({ flat: newFlat, empty: newIdx, g: newG, h: newH, f: newG + newH });
+      }
+    }
+
+    if (heap.size() === 0 || nodes >= maxNodes || solveCancel) {
+      // Exhausted or hit limit — fall back to lower bound
+      if (optimalMoves === -1) optimalMoves = computeLowerBound();
+      return;
+    }
+
+    // Yield to browser, continue
+    setTimeout(step, 0);
+  }
+
+  setTimeout(step, 80);
+}
+
+function computeLowerBound() {
+  var d = 0;
+  for (var r = 0; r < gridN; r++) {
+    for (var c = 0; c < gridN; c++) {
+      var tile = tiles[r][c];
+      if (tile === -1) continue;
+      var tr = Math.floor(tile / gridN), tc = tile % gridN;
+      d += Math.abs(r - tr) + Math.abs(c - tc);
+    }
+  }
+  return d; // Manhattan lower bound (not guaranteed optimal)
+}
+
+// ═════════════════════════════════════════════════════════
+// Keyboard
+// ═════════════════════════════════════════════════════════
+document.addEventListener('keydown', function(e) {
+  if (!gameActive) return;
+  switch (e.key) {
+    case 'ArrowUp':    e.preventDefault(); moveDirection(1, 0);  break;
+    case 'ArrowDown':  e.preventDefault(); moveDirection(-1, 0); break;
+    case 'ArrowLeft':  e.preventDefault(); moveDirection(0, 1);  break;
+    case 'ArrowRight': e.preventDefault(); moveDirection(0, -1); break;
+  }
+});
+
+// ═════════════════════════════════════════════════════════
+// Image upload
+// ═════════════════════════════════════════════════════════
+document.getElementById('fileInput').addEventListener('change', function(e) {
+  var file = e.target.files[0];
+  if (!file) return;
+
+  var reader = new FileReader();
+  reader.onload = function(ev) {
+    var img = new Image();
+    img.onload = function() {
+      var size = Math.min(img.width, img.height);
+      var sx = (img.width - size) / 2;
+      var sy = (img.height - size) / 2;
+
+      var canvas = document.createElement('canvas');
+      canvas.width = 512; canvas.height = 512;
+      var ctx = canvas.getContext('2d');
+      ctx.drawImage(img, sx, sy, size, size, 0, 0, 512, 512);
+      userImageSrc = canvas.toDataURL('image/jpeg', 0.9);
+      imageSrc = userImageSrc;
+
+      // Deselect presets
+      document.querySelectorAll('.preset-thumb').forEach(function(t) { t.classList.remove('active'); });
+
+      newGame();
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+// ═════════════════════════════════════════════════════════
+// Init
+// ═════════════════════════════════════════════════════════
+imageSrc = PRESETS[0].data;
+document.getElementById('refThumb').src = imageSrc;
+document.querySelectorAll('.preset-thumb')[0].classList.add('active');
+newGame();
+
+window.addEventListener('resize', function() {
+  if (gameActive) renderGrid();
+});
+</script>
+</body>
+</html>
